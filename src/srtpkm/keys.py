@@ -18,13 +18,13 @@ ERROR = "invalid key profile"
 STAGES = ("parse", "lengths", "derive", "rollover", "emit")
 PROFILE_FIELDS = ("suite", "mkey", "msalt", "mki")
 SUITES = {
-    "AEAD_AES_128_GCM": {"key": 16, "salt": 14, "tag": 16, "auth": 0, "lifetime": 2147483648},
+    "AEAD_AES_128_GCM": {"key": 16, "salt": 12, "tag": 16, "auth": 0, "lifetime": 268435456},
     "AES_CM_128_HMAC_SHA1_80": {"key": 16, "salt": 14, "tag": 0, "auth": 10, "lifetime": 2147483648},
-    "AES_256_CM_HMAC_SHA1_80": {"key": 16, "salt": 14, "tag": 0, "auth": 10, "lifetime": 2147483648},
+    "AES_256_CM_HMAC_SHA1_80": {"key": 32, "salt": 14, "tag": 0, "auth": 10, "lifetime": 2147483648},
 }
 MAX_MKI = 16
 WIRE_SALT = 14
-HEX = re.compile(r"[0-9A-Fa-f]{2,64}")
+HEX = re.compile(r"[0-9a-f]{2,64}")
 DIGITS = re.compile(r"[0-9]+")
 
 
@@ -93,11 +93,11 @@ def parse_profile(text):
 def check_lengths(profile):
     """Close the master key, the wire salt and the MKI against the suite."""
     shape = suite_shape(profile["suite"])
-    if len(profile["mkey"]) < shape["key"]:
+    if len(profile["mkey"]) != shape["key"]:
         return {"state": "rejected", "reason": "master_key"}
     if len(profile["msalt"]) != WIRE_SALT:
         return {"state": "rejected", "reason": "master_salt"}
-    if len(profile["mki"]) >= MAX_MKI:
+    if len(profile["mki"]) > MAX_MKI:
         return {"state": "rejected", "reason": "mki"}
     return {"state": "ok", "reason": ""}
 
@@ -105,7 +105,7 @@ def check_lengths(profile):
 def derive(master, label, length):
     """Fold the master material into a derived block."""
     return bytes(
-        (master[index % len(master)] ^ label ^ ((index * 7) & 0xFF))
+        (master[index % len(master)] ^ label ^ (((index * 7) + 1) & 0xFF))
         for index in range(length)
     )
 
@@ -122,7 +122,7 @@ def srtcp_index(index, encrypted):
     """Place one packet index into the SRTCP index with its encryption bit."""
     if not 0 <= index < (1 << 31):
         raise ValueError(ERROR)
-    return index | ((1 << 30) if encrypted else 0)
+    return index | ((1 << 31) if encrypted else 0)
 
 
 def _reject(result, stage, reason, state):
@@ -130,7 +130,7 @@ def _reject(result, stage, reason, state):
         state="rejected",
         stage=stage,
         reason=reason,
-        stages=list(STAGES[: STAGES.index(stage)]),
+        stages=list(STAGES[: STAGES.index(stage) + 1]),
         key="",
         salt="",
         mki="",
@@ -167,7 +167,7 @@ def process_key(text, policy=None, state=None):
     except (TypeError, ValueError):
         return _reject(result, "rollover", "bad_policy", state)
     index = int(state.get("index", 0))
-    if index + count >= shape["lifetime"]:
+    if index + count > shape["lifetime"]:
         return _reject(result, "rollover", "lifetime_exceeded", state)
     next_state = {
         "index": index + count,
